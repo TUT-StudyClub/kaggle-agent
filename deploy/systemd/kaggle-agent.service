@@ -1,0 +1,18 @@
+[Unit]
+Description=Kaggle Agent for Slack
+
+[Service]
+Type=exec
+WorkingDirectory=%h/kaggle-agent
+Environment=PATH=%h/kaggle-agent/.venv/bin:%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+Environment=KAGGLE_CONFIG_DIR=%h/.local/share/kaggle-agent/credentials/kaggle
+Environment=PYTHONUNBUFFERED=1
+UMask=0077
+ExecStart=%h/kaggle-agent/.venv/bin/kaggle-agent --config .env run
+Restart=always
+RestartSec=10
+KillMode=mixed
+TimeoutStopSec=240
+
+[Install]
+WantedBy=default.target
