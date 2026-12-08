@@ -8,7 +8,13 @@ from shared.errors import AgentError, UncertainWrite
 
 
 def post_top_level(
-    client: WebClient, channel_id: str, text: str, rejected: tuple[str, str], **extra: object
+    client: WebClient,
+    channel_id: str,
+    text: str,
+    rejected: tuple[str, str],
+    *,
+    native_headings: bool = False,
+    **extra: object,
 ) -> str:
     """チャンネルへトップレベルの通知を投稿し、メッセージTSを返す。
 
@@ -18,7 +24,7 @@ def post_top_level(
     try:
         response = client.chat_postMessage(
             channel=channel_id,
-            **message_payload(text, slack_markup=True),
+            **message_payload(text, slack_markup=True, native_headings=native_headings),
             parse="none",
             link_names=False,
             unfurl_links=False,

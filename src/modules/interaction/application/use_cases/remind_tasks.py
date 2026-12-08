@@ -17,7 +17,7 @@ logger = logging.getLogger(__name__)
 def task_reminder_text(
     day: datetime, tasks: list[TaskNotification], *, heading: str = "今日のタスク"
 ) -> str:
-    lines = [f"{heading}（{day.month}/{day.day}）"]
+    lines = [f"# {heading}（{day.month}/{day.day}）"]
     for task in sorted(tasks, key=lambda t: (t.title, t.id)):
         title = escape(" ".join(task.title.split()), quote=False)
         lines.append(f"• {title}")

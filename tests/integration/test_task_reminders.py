@@ -179,6 +179,7 @@ def test_jst_start_date_completed_tasks_excluded_and_restart_is_idempotent(board
     sent = slack.chat_postMessage.call_args.kwargs
     assert sent["channel"] == "C1" and "thread_ts" not in sent
     assert sent["text"].startswith("今日のタスク（10/26）")
+    assert [block["type"] for block in sent["blocks"]] == ["header", "rich_text"]
     assert "タスクを開く" not in sent["text"] and "https://www.notion.so/task" not in sent["text"]
     assert all(f"タスク{i}" in sent["text"] for i in (1, 5, 8))
     assert all(f"タスク{i}" not in sent["text"] for i in (2, 3, 4, 6, 7))
@@ -454,6 +455,24 @@ def test_daily_summary_uses_alert_value_and_excludes_completed_tasks(overdue_run
     usecase.execute()
     sent = slack.chat_postMessage.call_args.kwargs
     assert sent["channel"] == "C1"
+    assert [block["type"] for block in sent["blocks"]] == [
+        "header",
+        "rich_text",
+        "header",
+        "rich_text",
+    ]
+    for heading, heading_block, task_block in (
+        ("今日のタスク（10/26）", sent["blocks"][0], sent["blocks"][1]),
+        ("期限超過のタスク（10/26）", sent["blocks"][2], sent["blocks"][3]),
+    ):
+        assert heading_block == {
+            "type": "header",
+            "level": 1,
+            "text": {"type": "plain_text", "text": heading},
+        }
+        task_list = task_block["elements"][0]
+        assert task_list["type"] == "rich_text_list" and task_list["style"] == "bullet"
+        assert {"type": "user", "user_id": "U1"} in task_list["elements"][0]["elements"]
     today, overdue = sent["text"].split("\n\n")
     assert today.startswith("今日のタスク（10/26）") and "タスク1" in today
     assert overdue.startswith("期限超過のタスク（10/26）")
@@ -483,7 +502,9 @@ def test_overdue_without_today_repeats_daily_until_completed(overdue_runtime):
     usecase, restart, clock, slack, rows, _, _, _, _, _ = overdue_runtime
     rows[:] = [task(start="2000-01-01", alert="🚨 期限超過 🚨")]
     usecase.execute()
-    assert slack.chat_postMessage.call_args.kwargs["text"].startswith("期限超過のタスク（10/26）")
+    sent = slack.chat_postMessage.call_args.kwargs
+    assert sent["text"].startswith("期限超過のタスク（10/26）")
+    assert [block["type"] for block in sent["blocks"]] == ["header", "rich_text"]
     restart().execute()
     slack.chat_postMessage.assert_called_once()
     clock.value = "2026-10-27T09:00:00+09:00"

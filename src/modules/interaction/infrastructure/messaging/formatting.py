@@ -1,6 +1,7 @@
-"""Render lists as Slack's native rich text, shared by every outgoing message."""
+"""Render Slack message formatting as native blocks."""
 
 import re
+from collections.abc import Iterable
 from html import unescape
 
 from markdown_it import MarkdownIt
@@ -172,9 +173,9 @@ def _list(node: SyntaxTreeNode, slack_markup: bool, indent: int) -> list[dict]:
     return result
 
 
-def _blocks(node: SyntaxTreeNode, slack_markup: bool) -> list[dict]:
+def _rich_text_elements(nodes: Iterable[SyntaxTreeNode], slack_markup: bool) -> list[dict]:
     result = []
-    for child in node.children:
+    for child in nodes:
         if child.type in {"bullet_list", "ordered_list"}:
             result.extend(_list(child, slack_markup, 0))
         elif child.type in {"fence", "code_block"}:
@@ -182,7 +183,7 @@ def _blocks(node: SyntaxTreeNode, slack_markup: bool) -> list[dict]:
         elif child.type == "blockquote":
             # Slack quotes cannot contain lists; render their lists natively
             # alongside the quoted paragraphs instead of flattening them.
-            for element in _blocks(child, slack_markup):
+            for element in _rich_text_elements(child.children, slack_markup):
                 if element["type"] == "rich_text_section":
                     element = {**element, "type": "rich_text_quote"}
                 result.append(element)
@@ -193,14 +194,53 @@ def _blocks(node: SyntaxTreeNode, slack_markup: bool) -> list[dict]:
     return result
 
 
-def message_payload(text: str, *, slack_markup: bool = False) -> dict:
-    """Keep the complete original text for notifications, history and reconciliation."""
+def _heading_payload(text: str, tree: SyntaxTreeNode, slack_markup: bool) -> dict | None:
+    blocks = []
+    elements = []
+    fallback = text.split("\n")
+    for node in tree.children:
+        if node.type == "heading" and node.markup == "#" and node.map:
+            title = node.children[0].content
+            if 0 < len(title) <= 150:
+                if elements:
+                    blocks.append({"type": "rich_text", "elements": elements})
+                    elements = []
+                blocks.append(
+                    {
+                        "type": "header",
+                        "level": 1,
+                        "text": {"type": "plain_text", "text": title},
+                    }
+                )
+                fallback[node.map[0]] = title
+                continue
+        elements.extend(_rich_text_elements((node,), slack_markup))
+    if not blocks:
+        return None
+    if elements:
+        blocks.append({"type": "rich_text", "elements": elements})
+    if len(blocks) > 50:
+        return None
+    return {"text": "\n".join(fallback), "blocks": blocks, "mrkdwn": True}
+
+
+def message_payload(
+    text: str, *, slack_markup: bool = False, native_headings: bool = False
+) -> dict:
+    """Keep the complete text for notifications, history and reconciliation."""
     parser = _parser()
     tree = SyntaxTreeNode(parser.parse(_normalize_bullets(text, parser)))
+    if native_headings and (payload := _heading_payload(text, tree, slack_markup)) is not None:
+        return payload
     if any(node.type in {"bullet_list", "ordered_list"} for node in tree.walk()):
         return {
             "text": text,
-            "blocks": [{"type": "rich_text", "elements": _blocks(tree, slack_markup)}],
+            "blocks": [
+                {
+                    "type": "rich_text",
+                    "elements": _rich_text_elements(tree.children, slack_markup),
+                }
+            ],
             "mrkdwn": True,
         }
     if slack_markup or len(text) > 12000:
