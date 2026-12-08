@@ -121,11 +121,15 @@ class ActionService:
     def input_feedback(self, job: Job, plan: Plan, error: AgentError) -> dict[str, object] | None:
         """実行前の入力不備だけを、再計画に使える許可済みツールのヘルプへ戻す。"""
         action = plan.action
-        if not isinstance(action, (ReadKaggle, WriteKaggle)) or error.code not in {
+        if isinstance(action, KaggleHelp) and error.code == "kaggle_command":
+            arguments = []
+        elif isinstance(action, (ReadKaggle, WriteKaggle)) and error.code in {
             "kaggle_arguments",
             "kaggle_command",
             "kaggle_path",
         }:
+            arguments = action.arguments
+        else:
             return None
         self._authorize(job, plan)
         help_result = self.tools.execute(
@@ -139,7 +143,7 @@ class ActionService:
                 "code": error.code,
                 "message": error.message,
                 "command": action.command,
-                "arguments": action.arguments,
+                "arguments": arguments,
                 "executed": False,
             },
             "kaggle_help": help_result,

@@ -200,6 +200,32 @@ def test_kaggle_help_does_not_execute_cli(kaggle):
     assert not kaggle.runner.executed
 
 
+def test_unknown_kaggle_help_command_returns_catalog_for_replanning(kaggle):
+    h = kaggle.harness
+    kaggle.as_user("U2")
+    question = "今回のコンペって、上位の人達はどんな手法を採用している？"
+    answer = "上位チームが公開した解法では、複数のモデルを組み合わせていたよ。"
+    h.planner.steps = [
+        Plan(action=KaggleHelp(command="competitions solutions")),
+        Plan(action=Reply(text=answer)),
+    ]
+
+    job_id = h.submit(question)
+    h.agent.run_once()
+
+    assert h.jobs.get(job_id).status == JobStatus.SUCCEEDED
+    request = h.planner.requests[1]
+    assert request.instruction == question
+    feedback = request.observations[0]
+    assert feedback["tool_error"]["code"] == "kaggle_command"
+    assert not feedback["tool_error"]["executed"]
+    assert "competitions files" in feedback["kaggle_help"]["kaggle_commands"]
+    assert "datasets create" not in feedback["kaggle_help"]["kaggle_commands"]
+    assert not kaggle.runner.executed
+    h.agent.deliver_notifications()
+    assert h.messenger.sent == [answer]
+
+
 def test_owner_setting_loads_without_exposing_credentials(tmp_path):
     env = tmp_path / ".env"
     env.write_text(
