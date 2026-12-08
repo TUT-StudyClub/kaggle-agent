@@ -75,4 +75,5 @@ class SlackReminderSender(ReminderSender):
             channel_id,
             text,
             ("slack_reminder_rejected", "Slackが定期通知を拒否しました。"),
+            native_headings=True,
         )
