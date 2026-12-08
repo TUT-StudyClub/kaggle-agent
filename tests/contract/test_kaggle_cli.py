@@ -156,7 +156,7 @@ def test_write_timeout_stays_uncertain_and_does_not_retry(runner, monkeypatch):
     assert len(calls) == 1 and len(kills) == 1
 
 
-def test_cli_failure_does_not_expose_stderr_or_secrets(runner, monkeypatch):
+def test_cli_failure_does_not_expose_stderr_or_secrets(runner, monkeypatch, caplog):
     class FailedProcess(Process):
         def wait(self, **kwargs):
             return 1
@@ -165,6 +165,8 @@ def test_cli_failure_does_not_expose_stderr_or_secrets(runner, monkeypatch):
     with pytest.raises(AgentError) as error:
         runner.run(runner.prepare("datasets list", []), "job")
     assert "shared-secret" not in str(error.value)
+    assert "job (datasets list, exit 1)" in caplog.text
+    assert "shared-secret" not in caplog.text
 
 
 def test_tool_requires_authenticated_requester(runner):
@@ -245,3 +247,34 @@ def test_page_cli_uses_explicit_competition_option(runner, monkeypatch):
 def test_page_command_requires_competition_instead_of_using_subcommand_as_target(runner):
     with pytest.raises(AgentError, match="--competition"):
         runner.prepare("competitions pages list", ["--content"])
+
+
+@pytest.mark.parametrize("flags", [[], ["-s"], ["--show"], ["-d"], ["--download"]])
+def test_leaderboard_defaults_to_show_and_preserves_explicit_modes(runner, monkeypatch, flags):
+    calls = []
+
+    def process(*args, **kwargs):
+        calls.append(args[0])
+        return Process(*args, **kwargs)
+
+    monkeypatch.setattr(subprocess, "Popen", process)
+    arguments = ["--competition", "example", "--format", "json"]
+    runner.run(runner.prepare("competitions leaderboard", [*arguments, *flags]), "job")
+    assert calls[0][4:-2] == ["competitions", "leaderboard", *arguments, *(flags or ["--show"])]
+
+
+@pytest.mark.parametrize("command", ["competitions leaderboard", "competitions topics list"])
+def test_cli_missing_competition_can_be_corrected(runner, monkeypatch, command):
+    class MissingCompetitionProcess(Process):
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, **kwargs)
+            kwargs["stderr"].write(b"\nNo competition specified\n")
+
+        def wait(self, **kwargs):
+            return 1
+
+    monkeypatch.setattr(subprocess, "Popen", MissingCompetitionProcess)
+    with pytest.raises(AgentError) as error:
+        runner.run(runner.prepare(command, []), "job")
+    assert error.value.code == "kaggle_arguments"
+    assert "shared-secret" not in error.value.message

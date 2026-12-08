@@ -22,7 +22,16 @@ description: Kaggle CLIによるコンペ・Dataset・Notebook・Model・Discuss
   配布ファイルの役割・サイズなどを質問に合わせて短くまとめる。
   `competitions pages list`のコンペ指定は`--competition`を使う。
   取得したファイル一覧だけで行数・列名・サンプル内容を推測しない。
-- Discussionの投稿本文は、`competitions topics show`に投稿IDを渡し、既定のテキスト形式で取得する。
+- 上位チームの手法を聞かれたら、対象が会話にない場合はCompetition DBを読み、`Status = Active`の行の
+  Kaggle URLからコンペのslugを確認する。対象が特定できない場合はKaggleを呼ぶ前に確認する。
+  - 順位とチーム名は`competitions leaderboard`の`["コンペのslug", "--show", "--format", "json"]`で確認する。
+  - 解法の候補は`competitions topics list`の`["コンペのslug", "--sort-by", "top", "--format", "json"]`
+    で取得する。`top`は投稿の評価順なので、チーム順位はリーダーボードや投稿本文で確認する。
+    次のページは`--page`で取得する。
+  - 解法は公開されたDiscussion・Notebookの本文で確認する。本文で確認できた手法を、チームや順位と
+    結び付けられる範囲で説明する。公開Web検索が使える場合は、コンペの公開名やslugで追加の解法を調べられる。
+- Discussionの投稿本文は、一覧の数値IDを`competitions topics show`に渡し、既定のテキスト形式で取得する。
+  例は`["123456", "--page-size", "1"]`。`--page-size`はコメント数を指し、JSON形式では投稿本文が省略される。
 - 残り提出回数は`competitions submission-limits`を`["コンペのslug", "--json"]`で取得し、
   `numAllowedNow`（SDK名`num_allowed_now`）をそのまま答える。
   この値は認証アカウントが所属するチームの現在の残数であり、提出履歴からの見積もりや

@@ -1,4 +1,5 @@
 import json
+import logging
 import os
 import re
 import signal
@@ -11,6 +12,9 @@ from uuid import uuid4
 from modules.kaggle.application.ports.runner import KaggleRunner
 from modules.kaggle.domain.commands import KaggleInvocation
 from shared.errors import AgentError, UncertainWrite
+
+logger = logging.getLogger(__name__)
+COMPETITION_TOPIC_ORDERS = ("hot", "top", "new", "recent", "active", "relevance")
 
 
 class KaggleCLIRunner(KaggleRunner):
@@ -50,11 +54,21 @@ class KaggleCLIRunner(KaggleRunner):
             }
         spec = self._spec(command)
         result = {"kaggle_command": command, **spec, "kaggle_may_write": may_write}
-        if command.startswith("competitions pages "):
+        if command == "competitions leaderboard":
+            result["argument_notes"] = (
+                '順位の表示例: ["competition-slug", "--show", "--format", "json"]。'
+                "表示・ダウンロードの指定がなければ表示する。"
+            )
+        elif command.startswith("competitions pages "):
             result["argument_notes"] = (
                 "コンペは--competitionで指定する。例: "
                 '["--competition", "competition-slug", "--content"]。'
                 "位置引数でも受け付けるが、CLIの親・子パーサーの曖昧さを避けるためPythonが正規化する。"
+            )
+        elif command == "competitions topics list":
+            result["argument_notes"] = (
+                'コンペのslugを指定する。例: ["competition-slug", "--sort-by", "top"]。'
+                "--sort-byの候補は" + ", ".join(COMPETITION_TOPIC_ORDERS) + "。"
             )
         return result
 
@@ -116,6 +130,12 @@ class KaggleCLIRunner(KaggleRunner):
         normalized = []
         for option, value in pairs:
             dest = option["dest"]
+            if (
+                command == "competitions topics list"
+                and dest == "sort_by"
+                and value not in COMPETITION_TOPIC_ORDERS
+            ):
+                raise AgentError("kaggle_arguments", "Discussionのソート順を確認してね。")
             if command.startswith("competitions pages ") and dest == "competition":
                 # CLIの親pagesと子list等が同じ位置引数を持つため、named optionへ揃える。
                 normalized.extend(["--competition", str(value)])
@@ -177,9 +197,7 @@ class KaggleCLIRunner(KaggleRunner):
             raise AgentError("kaggle_path", "Kaggle作業先にシンボリックリンクは使えないよ。")
         self._safe_path(str(cwd))
         cwd.mkdir(parents=True, exist_ok=True, mode=0o700)
-        args = self._run_arguments(invocation, cwd)
-        command = [sys.executable, "-I", "-m", "kaggle", *invocation.command.split(), *args]
-        raw_output = self._execute(command, cwd, write=invocation.write)
+        raw_output = self._execute(invocation, cwd, key)
         text = raw_output[:48000].decode("utf-8", errors="replace")
         if self.token:
             text = text.replace(self.token, "[REDACTED]")
@@ -196,6 +214,13 @@ class KaggleCLIRunner(KaggleRunner):
         args = list(invocation.arguments)
         spec = self._spec(invocation.command)
         if not invocation.write:
+            if invocation.command == "competitions leaderboard" and not {
+                "-s",
+                "--show",
+                "-d",
+                "--download",
+            }.intersection(args):
+                args.append("--show")
             for option in spec["options"]:
                 if option["dest"] in {"path", "folder", "output"} and option["nargs"] != 0:
                     args.extend([option["flags"][-1], str(cwd)])
@@ -216,8 +241,10 @@ class KaggleCLIRunner(KaggleRunner):
                     self._safe_path(str(folder / str(raw.get("code_file", ""))))
         return args
 
-    def _execute(self, command: list[str], cwd: Path, *, write: bool) -> bytes:
+    def _execute(self, invocation: KaggleInvocation, cwd: Path, key: str) -> bytes:
         """認証情報だけを渡した環境でCLIを実行し、出力の先頭48001バイトを返す。"""
+        args = self._run_arguments(invocation, cwd)
+        command = [sys.executable, "-I", "-m", "kaggle", *invocation.command.split(), *args]
         env = {
             k: v for k, v in os.environ.items() if k in {"HOME", "PATH", "LANG", "LC_ALL", "TMPDIR"}
         }
@@ -240,19 +267,29 @@ class KaggleCLIRunner(KaggleRunner):
                     except subprocess.TimeoutExpired:
                         os.killpg(process.pid, signal.SIGKILL)
                         process.wait()
-                        if write:
+                        if invocation.write:
                             raise UncertainWrite() from None
                         raise AgentError(
                             "kaggle_timeout", "Kaggleの応答待ちでタイムアウトしたよ。"
                         ) from None
             except OSError:
                 raise AgentError("kaggle_cli", "Kaggle CLIを起動できなかったよ。") from None
+            output.seek(0)
             if code != 0:
                 if code == 2:
                     raise AgentError("kaggle_arguments", "Kaggle CLIが引数を受け付けなかったよ。")
+                if (
+                    code == 1
+                    and not invocation.write
+                    and invocation.command.startswith("competitions ")
+                    and b"No competition specified" in output.read(48001).splitlines()
+                ):
+                    raise AgentError("kaggle_arguments", "対象コンペのslugを指定してね。")
                 # CLI例外にはトークンやファイル内容を含みうるためそのまま返さない。
+                logger.critical(
+                    "Kaggle CLI failed for job %s (%s, exit %d)", key, invocation.command, code
+                )
                 raise AgentError(
                     "kaggle_failed", "Kaggle操作に失敗したよ。認証・権限・入力を確認してね。"
                 )
-            output.seek(0)
             return output.read(48001)
