@@ -200,13 +200,33 @@ def test_kaggle_help_does_not_execute_cli(kaggle):
     assert not kaggle.runner.executed
 
 
-def test_unknown_kaggle_help_command_returns_catalog_for_replanning(kaggle):
+def test_solution_research_recovers_from_bad_help_and_sort_order(kaggle, monkeypatch):
     h = kaggle.harness
     kaggle.as_user("U2")
     question = "今回のコンペって、上位の人達はどんな手法を採用している？"
     answer = "上位チームが公開した解法では、複数のモデルを組み合わせていたよ。"
+    list_topics = "competitions topics list"
+    show_topic = "competitions topics show"
+    results = {
+        list_topics: {"output": '[{"id": 123456, "title": "1st place solution"}]'},
+        show_topic: {"output": "Topic #123456: 1st place solution\nWe used an ensemble."},
+    }
+
+    def read(invocation, key):
+        kaggle.runner.executed.append(invocation)
+        return results[invocation.command]
+
+    monkeypatch.setattr(kaggle.runner, "run", read)
     h.planner.steps = [
         Plan(action=KaggleHelp(command="competitions solutions")),
+        Plan(
+            action=ReadKaggle(
+                command=list_topics,
+                arguments=["example", "--sort-by", "votes", "--page-size", "20"],
+            )
+        ),
+        Plan(action=ReadKaggle(command=list_topics, arguments=["example", "--sort-by", "top"])),
+        Plan(action=ReadKaggle(command=show_topic, arguments=["123456"])),
         Plan(action=Reply(text=answer)),
     ]
 
@@ -221,7 +241,11 @@ def test_unknown_kaggle_help_command_returns_catalog_for_replanning(kaggle):
     assert not feedback["tool_error"]["executed"]
     assert "competitions files" in feedback["kaggle_help"]["kaggle_commands"]
     assert "datasets create" not in feedback["kaggle_help"]["kaggle_commands"]
-    assert not kaggle.runner.executed
+    sort_feedback = h.planner.requests[2].observations[-1]
+    assert sort_feedback["tool_error"]["code"] == "kaggle_arguments"
+    assert "top" in sort_feedback["kaggle_help"]["argument_notes"]
+    assert [call.command for call in kaggle.runner.executed] == [list_topics, show_topic]
+    assert h.planner.requests[-1].observations[-1] == results[show_topic]
     h.agent.deliver_notifications()
     assert h.messenger.sent == [answer]
 
